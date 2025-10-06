@@ -6,7 +6,7 @@ import { z } from "zod";
 import { GitHubHandler } from "./github-handler";
 import { withDatabase } from "../database/utils"
 import { createErrorResponse, } from "./tools";
-import { formatDatabaseError } from "../database/security";
+import { isWriteOperation, validateSqlQuery, formatDatabaseError } from "../database/security";
 
 // Context from the auth process, encrypted & stored in the auth token
 // and provided to the DurableMCP as this.props
@@ -113,6 +113,50 @@ export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
 					return createErrorResponse(
 						`Error retrieving database schema: ${formatDatabaseError(error)}`
 					);
+				}
+			}
+		);
+
+		// Tool 2: Query Database - Available to all authenticated users (read-only)
+		this.server.tool(
+			"queryDatabase",
+			"Execute a read-only SQL query against the PostgreSQL database. This tool only allows SELECT statements and other read operations. All authenticated users can use this tool.",
+			{
+				sql: z
+    				.string()
+    				.min(1, "SQL query cannot be empty")
+    				.describe("SQL query to execute (SELECT queries only)")
+			},
+			async ({ sql }) => {
+				try {
+					// Validate the SQL query
+					const validation = validateSqlQuery(sql);
+					if (!validation.isValid) {
+						return createErrorResponse(`Invalid SQL query: ${validation.error}`);
+					}
+					
+					// Check if it's a write operation
+					if (isWriteOperation(sql)) {
+						return createErrorResponse(
+							"Write operations are not allowed with this tool. Use the `executeDatabase` tool if you have write permissions (requires special GitHub username access)."
+						);
+					}
+					
+					return await withDatabase((this.env as any).DATABASE_URL, async (db) => {
+						const results = await db.unsafe(sql);
+						
+						return {
+							content: [
+								{
+									type: "text",
+									text: `**Query Results**\n\`\`\`sql\n${sql}\n\`\`\`\n\n**Results:**\n\`\`\`json\n${JSON.stringify(results, null, 2)}\n\`\`\`\n\n**Rows returned:** ${Array.isArray(results) ? results.length : 1}`
+								}
+							]
+						};
+					});
+				} catch (error) {
+					console.error('queryDatabase error:', error);
+					return createErrorResponse(`Database query error: ${formatDatabaseError(error)}`);
 				}
 			}
 		);
