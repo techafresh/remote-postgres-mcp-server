@@ -7,6 +7,7 @@ import { GitHubHandler } from "./github-handler";
 import { withDatabase } from "../database/utils"
 import { createErrorResponse, } from "./tools";
 import { isWriteOperation, validateSqlQuery, formatDatabaseError } from "../database/security";
+import { closeDb } from "../database/connection";
 
 // Context from the auth process, encrypted & stored in the auth token
 // and provided to the DurableMCP as this.props
@@ -26,9 +27,30 @@ const ALLOWED_USERNAMES = new Set<string>([
 
 export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
 	server = new McpServer({
-		name: "Github OAuth Proxy Demo",
+		name: "PostgreSQL MCP Server With Github Auth",
 		version: "1.0.0",
 	});
+
+
+	/**
+	 * Cleanup database connections when Durable Object is shutting down
+	 */
+	async cleanup(): Promise<void> {
+		try {
+			await closeDb();
+			console.log('Database connections closed successfully');
+		} catch (error) {
+			console.error('Error during database cleanup:', error);
+		}
+	}
+
+	/**
+	 * Durable Objects alarm handler - used for cleanup
+	 */
+	async alarm(): Promise<void> {
+		await this.cleanup();
+	}
+
 
 	async init() {
 		// Hello, world!
@@ -59,7 +81,7 @@ export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
 			},
 		);
 
-		// Tool 1: List Tables - Available to all authenticated users
+		// Tool: List Tables - Available to all authenticated users
 		this.server.tool(
 			"listTables",
 			"Get a list of all tables in the database along with their column information. Use this first to understand the database structure before querying.",
@@ -119,7 +141,7 @@ export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
 			}
 		);
 
-		// Tool 2: Query Database - Available to all authenticated users (read-only)
+		// Tool: Query Database - Available to all authenticated users (read-only)
 		this.server.tool(
 			"queryDatabase",
 			"Execute a read-only SQL query against the PostgreSQL database. This tool only allows SELECT statements and other read operations. All authenticated users can use this tool.",
@@ -167,35 +189,7 @@ export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
 		// Dynamically add tools based on the user's login. In this case, I want to limit
 		// access to my Image Generation tool to just me
 		if (ALLOWED_USERNAMES.has(this.props!.login)) {
-			this.server.tool(
-				"generateImage",
-				"Generate an image using the `flux-1-schnell` model. Works best with 8 steps.",
-				{
-					prompt: z
-						.string()
-						.describe("A text description of the image you want to generate."),
-					steps: z
-						.number()
-						.min(4)
-						.max(8)
-						.default(4)
-						.describe(
-							"The number of diffusion steps; higher values can improve quality but take longer. Must be between 4 and 8, inclusive.",
-						),
-				},
-				async ({ prompt, steps }) => {
-					const response = await this.env.AI.run("@cf/black-forest-labs/flux-1-schnell", {
-						prompt,
-						steps,
-					});
-
-					return {
-						content: [{ data: response.image!, mimeType: "image/jpeg", type: "image" }],
-					};
-				},
-			);
-
-			// Tool 3: Execute Database - Only available to privileged users (write operations)
+			// Secret Tool: Execute Database - Only available to privileged users (write operations)
 			this.server.tool(
 			"executeDatabase",
 			"Execute any SQL statement against the PostgreSQL database, including INSERT, UPDATE, DELETE, and DDL operations. This tool is restricted to specific GitHub users and can perform write transactions. **USE WITH CAUTION** - this can modify or delete data.",
