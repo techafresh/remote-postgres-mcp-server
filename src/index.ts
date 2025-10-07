@@ -20,6 +20,8 @@ type Props = {
 const ALLOWED_USERNAMES = new Set<string>([
 	// Add GitHub usernames of users who should have access to the image generation tool
 	// For example: 'yourusername', 'coworkerusername'
+	'techafresh',
+	'Toluwanimi9259'
 ]);
 
 export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
@@ -41,7 +43,7 @@ export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
 
 		// Use the upstream access token to facilitate tools
 		this.server.tool(
-			"userInfoOctokit",
+			"getCurrentUserInfo",
 			"Get user info from GitHub, via Octokit",
 			{},
 			async () => {
@@ -191,6 +193,46 @@ export class MyMCP extends McpAgent<Env, Record<string, never>, Props> {
 						content: [{ data: response.image!, mimeType: "image/jpeg", type: "image" }],
 					};
 				},
+			);
+
+			// Tool 3: Execute Database - Only available to privileged users (write operations)
+			this.server.tool(
+			"executeDatabase",
+			"Execute any SQL statement against the PostgreSQL database, including INSERT, UPDATE, DELETE, and DDL operations. This tool is restricted to specific GitHub users and can perform write transactions. **USE WITH CAUTION** - this can modify or delete data.",
+			{
+				sql: z
+					.string()
+					.min(1, "SQL command cannot be empty")
+					.describe("SQL command to execute (INSERT, UPDATE, DELETE, CREATE, etc.)")
+			},
+			async ({ sql }) => {
+				try {
+					// Validate the SQL query
+					const validation = validateSqlQuery(sql);
+					if (!validation.isValid) {
+						return createErrorResponse(`Invalid SQL statement: ${validation.error}`);
+					}
+					
+					return await withDatabase((this.env as any).DATABASE_URL, async (db) => {
+						const results = await db.unsafe(sql);
+						
+						const isWrite = isWriteOperation(sql);
+						const operationType = isWrite ? "Write Operation" : "Read Operation";
+						
+						return {
+							content: [
+								{
+									type: "text",
+									text: `**${operationType} Executed Successfully**\n\`\`\`sql\n${sql}\n\`\`\`\n\n**Results:**\n\`\`\`json\n${JSON.stringify(results, null, 2)}\n\`\`\`\n\n${isWrite ? '**⚠️ Database was modified**' : `**Rows returned:** ${Array.isArray(results) ? results.length : 1}`}\n\n**Executed by:** ${this.props!.login} (${this.props!.name})`
+								}
+							]
+						};
+					});
+				} catch (error) {
+					console.error('executeDatabase error:', error);
+					return createErrorResponse(`Database execution error: ${formatDatabaseError(error)}`);
+				}
+			}
 			);
 		} 
 	}
