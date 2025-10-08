@@ -42,7 +42,7 @@
 	"kv_namespaces": [
 		{
 			"binding": "OAUTH_KV",
-			"id": "<Add-KV-ID>"
+			"id": "f9855f6da6ac4d41b5f32b3db4bb341c"
 		}
 	],
 	"ai": {
